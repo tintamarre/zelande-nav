@@ -106,6 +106,8 @@ jobs:
         with:
           path: pipeline/data/ns
           key: northsea-v3-${{ steps.month.outputs.month }}  # v3 : emprise élargie au Pas de Calais et à la Tamise
+          # Nouveau mois : repartir du cache précédent, rafraîchi par northsea.py (gardé si Overpass est en panne)
+          restore-keys: northsea-v3-
 
       - name: Téléchargement des cellules IENC
         id: fetch

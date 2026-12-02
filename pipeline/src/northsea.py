@@ -44,7 +44,9 @@ from shapely.ops import unary_union
 BBOX = (0.5, 50.6, 4.6, 52.3)  # lon min, lat min, lon max, lat max
 WCS = ("https://ows.emodnet-bathymetry.eu/wcs?service=WCS&version=2.0.1&request=GetCoverage&CoverageId=emodnet__mean"
        "&format=image/tiff&subset=Lat({1},{3})&subset=Long({0},{2})")
-OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"]
+OSM_MAX_AGE = 25 * 86400  # s : extraits OpenStreetMap rafraîchis environ une fois par mois
 UA = "zelande-nav/1.0 (+https://github.com/tintamarre/zelande-nav)"
 
 # Limites des zones de profondeur (m sous le zéro) : toutes les isobathes que l'app peut prendre comme
@@ -95,25 +97,31 @@ def fetch_sources(cache):
          f'wr["natural"="water"]["tidal"="yes"]({b});wr["natural"="water"]["salt"="yes"]({b}););out geom;'),
         (places, "villes", f'[out:json][timeout:180];node["place"~"^(city|town)$"]({b});out;'),
     ):
-        if os.path.exists(path):
+        if os.path.exists(path) and time.time() - os.path.getmtime(path) < OSM_MAX_AGE:
             continue
         print(f"téléchargement {what} OpenStreetMap (Overpass)")
         data = urllib.parse.urlencode({"data": q}).encode()
+        tmp = path + ".new"  # l'ancien extrait reste en place tant que le nouveau n'est pas validé
         for url in OVERPASS:
             try:
-                download(url, path, data, tries=2)
-                with open(path) as f:
+                download(url, tmp, data, tries=2)
+                with open(tmp) as f:
                     resp = json.load(f)
                 # « remark » : délai ou mémoire dépassés côté Overpass, résultat tronqué (à ne pas garder un mois)
                 if resp["elements"] and not resp.get("remark"):
+                    os.replace(tmp, path)
                     break
                 print(f"  ! {url[:40]}… : réponse {'tronquée' if resp.get('remark') else 'vide'}", file=sys.stderr)
             except (SystemExit, ValueError, KeyError):
                 pass
-            if os.path.exists(path):
-                os.remove(path)  # réponse vide ou invalide : ne pas la garder en cache
+            if os.path.exists(tmp):
+                os.remove(tmp)  # réponse vide ou invalide : ne pas la garder en cache
         else:
-            raise SystemExit(f"Overpass indisponible ({what})")
+            if not os.path.exists(path):
+                raise SystemExit(f"Overpass indisponible ({what})")
+            # Overpass en panne : l'extrait précédent (cache du mois passé) fait l'affaire
+            days = (time.time() - os.path.getmtime(path)) / 86400
+            print(f"::warning::Overpass indisponible ({what}) : extrait de {days:.0f} jours conservé")
     return dtm, osm, coast, water, places
 
 
