@@ -53,9 +53,12 @@ def main():
     match = [c for c in items if c["title"].startswith(AREAS[a.area])]
     if not match:
         sys.exit(f"zone {a.area} absente du catalogue")
+    # Le catalogue garde parfois deux éditions hebdomadaires côte à côte (ex. Week 49 et Week 50) :
+    # prendre la plus récente (dates ISO 8601 UTC, triables comme du texte)
+    c = max(match, key=lambda c: c["date"])
     if len(match) > 1:
-        sys.exit(f"plusieurs entrées « {AREAS[a.area]} » dans le catalogue : " + " | ".join(c["title"] for c in match))
-    c = match[0]
+        others = " | ".join(m["title"] for m in match if m is not c)
+        print(f"plusieurs éditions « {AREAS[a.area]} », retenue : {c['title']} (ignorées : {others})", file=sys.stderr)
     if a.date:
         print(c["date"])
         return
