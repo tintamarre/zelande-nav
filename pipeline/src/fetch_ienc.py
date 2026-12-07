@@ -53,44 +53,56 @@ def main():
     match = [c for c in items if c["title"].startswith(AREAS[a.area])]
     if not match:
         sys.exit(f"zone {a.area} absente du catalogue")
-    # Le catalogue garde parfois deux éditions hebdomadaires côte à côte (ex. Week 49 et Week 50) :
-    # prendre la plus récente (dates ISO 8601 UTC, triables comme du texte)
-    c = max(match, key=lambda c: c["date"])
-    if len(match) > 1:
-        others = " | ".join(m["title"] for m in match if m is not c)
-        print(f"plusieurs éditions « {AREAS[a.area]} », retenue : {c['title']} (ignorées : {others})", file=sys.stderr)
+    # Le catalogue garde parfois plusieurs entrées sous le même titre (ex. Week 49 et Week 50), et une entrée
+    # peut ne contenir que la grille de profondeurs (.asc, sans cellule .000) : du plus récent au plus ancien,
+    # garder la première archive qui contient des cellules S-57 (dates ISO 8601 UTC, triables comme du texte)
+    match.sort(key=lambda c: c["date"], reverse=True)
     if a.date:
-        print(c["date"])
+        # Clé de cache de la CI seulement : la date de l'édition réellement retenue est dans <zone>.json
+        print(match[0]["date"])
         return
     os.makedirs(a.dest, exist_ok=True)
     zpath = os.path.join(a.dest, f"{a.area}.zip")
     meta_path = os.path.join(a.dest, f"{a.area}.json")
-    if os.path.exists(meta_path) and os.path.isdir(os.path.join(a.dest, a.area)):
-        with open(meta_path) as f:
-            if json.load(f).get("date") == c["date"]:
-                print(f"déjà à jour ({c['date']})")
-                return
-    print(f"téléchargement {c['title']} ({c['date']})")
-    for attempt in range(1, 5):  # serveur vaarweginformatie.nl parfois injoignable quelques minutes
-        try:
-            with urllib.request.urlopen(c["url"], timeout=300) as r, open(zpath, "wb") as f:
-                shutil.copyfileobj(r, f)
-            break
-        except OSError as e:
-            if attempt == 4:
-                sys.exit(f"téléchargement impossible : {e}")
-            print(f"  ! essai {attempt}/4 : {e}", file=sys.stderr)
-            time.sleep(60 * attempt)
     out = os.path.join(a.dest, a.area)
-    # Le ZIP contient un dossier par semaine : vider l'ancienne édition pour ne pas doubler les cellules
-    shutil.rmtree(out, ignore_errors=True)
-    with zipfile.ZipFile(zpath) as z:
-        z.extractall(out)
-    os.remove(zpath)
-    with open(meta_path, "w") as f:
-        json.dump(c, f, ensure_ascii=False, indent=1)
-    cells = [f for _, _, fs in os.walk(out) for f in fs if f.endswith(".000")]
-    print(f"{len(cells)} cellules .000 extraites dans {out}")
+    if os.path.exists(meta_path) and os.path.isdir(out):
+        with open(meta_path) as f:
+            done = json.load(f).get("date")
+        if done and done >= match[0]["date"]:
+            print(f"déjà à jour ({done})")
+            return
+    for c in match:
+        if os.path.exists(meta_path) and os.path.isdir(out):
+            with open(meta_path) as f:
+                if json.load(f).get("date") == c["date"]:
+                    print(f"déjà à jour ({c['date']})")
+                    return
+        print(f"téléchargement {c['title']} ({c['date']})")
+        for attempt in range(1, 5):  # serveur vaarweginformatie.nl parfois injoignable quelques minutes
+            try:
+                with urllib.request.urlopen(c["url"], timeout=300) as r, open(zpath, "wb") as f:
+                    shutil.copyfileobj(r, f)
+                break
+            except OSError as e:
+                if attempt == 4:
+                    sys.exit(f"téléchargement impossible : {e}")
+                print(f"  ! essai {attempt}/4 : {e}", file=sys.stderr)
+                time.sleep(60 * attempt)
+        with zipfile.ZipFile(zpath) as z:
+            if not any(n.lower().endswith(".000") for n in z.namelist()):
+                print(f"  ! {c['title']} : aucune cellule .000 dans l'archive, édition ignorée", file=sys.stderr)
+                os.remove(zpath)
+                continue
+            # Le ZIP contient un dossier par semaine : vider l'ancienne édition pour ne pas doubler les cellules
+            shutil.rmtree(out, ignore_errors=True)
+            z.extractall(out)
+        os.remove(zpath)
+        with open(meta_path, "w") as f:
+            json.dump(c, f, ensure_ascii=False, indent=1)
+        cells = [f for _, _, fs in os.walk(out) for f in fs if f.lower().endswith(".000")]
+        print(f"{len(cells)} cellules .000 extraites dans {out}")
+        return
+    sys.exit(f"aucune entrée « {AREAS[a.area]} » du catalogue ne contient de cellules .000")
 
 
 if __name__ == "__main__":
